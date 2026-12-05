@@ -32,11 +32,30 @@ let transferenciasEnviadas = [];
 let vendaDeviceId = null, transferenciaDeviceId = null, editarDeviceId = null;
 let transferenciaConfirmarId = null;
 
+let unsubPerfil = null;
 let unsubLojas = null, unsubDevices = null, unsubDevicesTodas = null, unsubUsuarios = null, unsubRecebidas = null, unsubEnviadas = null;
 
 const CATEGORIAS = ['NOVO','NOVO DE VITRINE','SEMI-NOVO','OUTLET','LACRADO','USO LOJA','RASTREIO'];
 const categoriaClass = {'NOVO':'cat-novo','NOVO DE VITRINE':'cat-vitrine','SEMI-NOVO':'cat-semi','OUTLET':'cat-outlet','LACRADO':'cat-lacrado','USO LOJA':'cat-uso','RASTREIO':'cat-rastreio'};
 const categoriaRowClass = {'NOVO':'linha-novo','NOVO DE VITRINE':'linha-vitrine','SEMI-NOVO':'linha-semi','OUTLET':'linha-outlet','LACRADO':'linha-lacrado','USO LOJA':'linha-uso','RASTREIO':'linha-rastreio'};
+
+// Permissões individuais do usuário Padrão. "inicial" vale enquanto o master não alterar.
+// O master tem todas. Os mesmos valores iniciais estão no firestore.rules.
+const PERMISSOES = [
+  { id:'verTodas',   inicial:false, texto:'Ver o estoque de todas as lojas (somente consulta)' },
+  { id:'vender',     inicial:true,  texto:'Vender aparelhos' },
+  { id:'transferir', inicial:true,  texto:'Solicitar e cancelar transferências' },
+  { id:'receber',    inicial:true,  texto:'Receber ou recusar transferências' },
+  { id:'historico',  inicial:true,  texto:'Ver o histórico da loja' },
+  { id:'cadastrar',  inicial:false, texto:'Cadastrar aparelhos' },
+  { id:'editar',     inicial:false, texto:'Editar aparelhos' },
+  { id:'excluir',    inicial:false, texto:'Excluir aparelhos' }
+];
+function valorPermissao(usuario, id){
+  const salvo = usuario?.permissoes?.[id];
+  return typeof salvo === 'boolean' ? salvo : PERMISSOES.find(p=>p.id===id).inicial;
+}
+function pode(id){ return isMasterUser || valorPermissao(currentUserDoc, id); }
 
 /* =========================================================================
    HELPERS
@@ -194,8 +213,8 @@ function valorSelectOuManual(id){
 
 function mostrarTela(nome){
   document.getElementById('telaCarregando').classList.add('hidden');
-  document.getElementById('telaAuth').classList.toggle('hidden', nome!=='auth');
   document.getElementById('telaSetupLoja').classList.toggle('hidden', nome!=='setupLoja');
+  document.getElementById('telaAuth').classList.toggle('hidden', nome!=='auth');
   document.getElementById('telaApp').classList.toggle('hidden', nome!=='app');
 }
 
@@ -211,17 +230,22 @@ function mostrarAba(nome){
   document.querySelectorAll('.tab-content').forEach(c=>c.classList.toggle('active', c.id==='tab-'+nome));
 }
 
-function toggleFormCadastro(){
-  if (!isMasterUser){ showToast('Apenas o login master pode cadastrar aparelhos.','warning'); return; }
-  const card = document.getElementById('cardCadastroAparelho');
-  const abrindo = card.classList.contains('hidden');
-  card.classList.toggle('hidden');
-  if (abrindo) card.scrollIntoView({ behavior:'smooth', block:'start' });
+function abrirFormCadastro(){
+  if (!pode('cadastrar')){ showToast('Você não tem permissão para cadastrar aparelhos.','warning'); return; }
+  if (isMasterUser && !Object.values(lojasMap).some(l=>l.active!==false)){ showToast('Adicione uma loja na aba Administração antes de cadastrar aparelhos.','warning'); return; }
+  document.getElementById('modalCadastro').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  document.getElementById(isMasterUser ? 'selectLojaCadastro' : 'nome').focus();
 }
 function fecharFormCadastro(){
-  document.getElementById('cardCadastroAparelho').classList.add('hidden');
+  document.getElementById('modalCadastro').classList.add('hidden');
+  document.body.style.overflow = '';
   document.getElementById('formAparelho').reset();
+  ['armazenamento','ram'].forEach(toggleManual); // esconde os campos manuais
 }
+document.addEventListener('keydown', e=>{
+  if (e.key==='Escape' && !document.getElementById('modalCadastro').classList.contains('hidden')) fecharFormCadastro();
+});
 
 function abrirPainel(boxId){
   document.querySelectorAll('.painel-box').forEach(b=>b.style.display='none');
@@ -291,21 +315,43 @@ function recuperarSenha(){
 
 function sair(){ limparListeners(); auth.signOut(); }
 
+// Primeiro acesso: o usuário escolhe uma das lojas cadastradas pelo master.
+function pedirLoja(){
+  mostrarTela('setupLoja');
+  if (unsubLojas) unsubLojas();
+  unsubLojas = db.collection('stores').onSnapshot(snap=>{
+    const lojas = [];
+    snap.forEach(doc=> lojas.push({ id: doc.id, ...doc.data() }));
+    const ativas = lojas.filter(l=>l.active!==false).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+    const sel = document.getElementById('setupLoja');
+    const escolhida = sel.value;
+    sel.innerHTML = '<option value="">— Selecione sua loja —</option>' + ativas.map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+    if (ativas.some(l=>l.id===escolhida)) sel.value = escolhida;
+    document.getElementById('setupSemLojas').classList.toggle('hidden', ativas.length>0);
+  }, err=>showToast('Erro ao carregar lojas: '+err.message,'error'));
+}
+
 document.getElementById('formSetupLoja').addEventListener('submit', async e=>{
   e.preventDefault();
-  const nome = valor('setupNomeLoja');
-  if (!nome){ showToast('Informe o nome da loja.','warning'); return; }
+  const storeId = valor('setupLoja');
+  if (!storeId){ showToast('Selecione sua loja.','warning'); return; }
   try{
-    const storeRef = db.collection('stores').doc();
-    await storeRef.set({ name: nome, ownerUid: currentUser.uid, active:true, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-    await db.collection('users').doc(currentUser.uid).set({
-      email: currentUser.email, role:'padrao', storeId: storeRef.id, active:true,
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    showToast('Loja configurada com sucesso!','success');
+    const userRef = db.collection('users').doc(currentUser.uid);
+    if ((await userRef.get()).exists) await userRef.update({ storeId });
+    else await userRef.set({ email: currentUser.email, role:'padrao', storeId, active:true,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     location.reload();
-  }catch(err){ showToast('Erro ao configurar loja: '+err.message,'error'); }
+  }catch(err){ showToast('Erro ao salvar a loja: '+err.message,'error'); }
 });
+
+// Se o master mudar loja, papel ou status, recarrega a tela do usuário.
+function observarPerfil(){
+  const chave = p => p ? [p.role, p.storeId||'', p.active!==false, ...PERMISSOES.map(x=>valorPermissao(p,x.id))].join('|') : '';
+  const inicial = chave(currentUserDoc);
+  unsubPerfil = db.collection('users').doc(currentUser.uid).onSnapshot(snap=>{
+    if (chave(snap.data()) !== inicial) location.reload();
+  });
+}
 
 auth.onAuthStateChanged(async user=>{
   limparListeners();
@@ -313,14 +359,14 @@ auth.onAuthStateChanged(async user=>{
   currentUser = user;
   try{
     const snap = await db.collection('users').doc(user.uid).get();
-    if (!snap.exists){ mostrarTela('setupLoja'); return; }
+    if (!snap.exists){ pedirLoja(); return; }
     currentUserDoc = snap.data();
     if (currentUserDoc.active === false){
       showToast('Sua conta foi desativada. Contate o administrador master.','error');
       auth.signOut();
       return;
     }
-    if (currentUserDoc.role !== 'master' && !currentUserDoc.storeId){ mostrarTela('setupLoja'); return; }
+    if (currentUserDoc.role !== 'master' && !currentUserDoc.storeId){ pedirLoja(); return; }
 
     isMasterUser = currentUserDoc.role === 'master';
     myStoreId = currentUserDoc.storeId || null;
@@ -330,12 +376,20 @@ auth.onAuthStateChanged(async user=>{
     document.getElementById('emailUsuario').textContent = currentUser.email;
     document.querySelectorAll('[data-master-only]').forEach(el=> el.classList.toggle('hidden', !isMasterUser));
     document.getElementById('wrapLojaCadastro').classList.toggle('hidden', !isMasterUser);
-    document.getElementById('btnEditarNomeLoja').classList.toggle('hidden', !myStoreId);
+    document.getElementById('btnEditarNomeLoja').classList.toggle('hidden', !isMasterUser || !myStoreId);
 
+    document.querySelector('[data-tab="todasLojas"]').classList.toggle('hidden', !pode('verTodas'));
+    document.querySelector('[data-tab="historico"]').classList.toggle('hidden', !pode('historico'));
+    document.getElementById('btnAbrirCadastro').classList.toggle('hidden', !pode('cadastrar'));
+    historicoCache = [];
+    document.getElementById('relatorioHistorico').className = 'relatorio-box empty-state';
+    document.getElementById('relatorioHistorico').textContent = 'Clique em "Filtrar" para carregar o histórico.';
+    mostrarAba('lojaAtual');
     mostrarTela('app');
     renderChipsCategoriaAtual();
     renderChipsCategoriaTodas();
     iniciarListeners();
+    observarPerfil();
   }catch(err){
     showToast('Erro ao carregar dados do usuário: '+err.message,'error');
     mostrarTela('auth');
@@ -345,6 +399,7 @@ auth.onAuthStateChanged(async user=>{
 let aparelhosListenersIniciados = false;
 
 function limparListeners(){
+  if (unsubPerfil){ unsubPerfil(); unsubPerfil = null; }
   [unsubLojas,unsubDevices,unsubDevicesTodas,unsubUsuarios,unsubRecebidas,unsubEnviadas].forEach(u=>{ if (u) u(); });
   unsubLojas=unsubDevices=unsubDevicesTodas=unsubUsuarios=unsubRecebidas=unsubEnviadas=null;
   aparelhosListenersIniciados = false; // permite reiniciar corretamente no próximo login
@@ -360,6 +415,7 @@ function iniciarListeners(){
     atualizarSelectsLojas();
     atualizarPillLoja();
     renderTabelaLojasAdmin();
+    renderTabelaUsuariosAdmin(); // mantém a lista de lojas dos usuários em dia
     renderTabelaTodasLojas();
     // Os listeners de aparelhos só precisam ser criados UMA vez por sessão.
     // Antes, isso rodava a cada mudança em "stores" (renomear loja, ativar/desativar etc.),
@@ -394,7 +450,11 @@ function atualizarSelectsLojas(){
 
   const opts = ativos.map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
   const selCad = document.getElementById('selectLojaCadastro');
-  if (selCad){ selCad.innerHTML = `<option value="">— Selecione a loja —</option>` + opts; }
+  if (selCad){
+    const escolhida = selCad.value;
+    selCad.innerHTML = `<option value="">— Selecione a loja —</option>` + opts;
+    if (ativos.some(l=>l.id===escolhida)) selCad.value = escolhida;
+  }
 
   const selHist = document.getElementById('selectLojaHistorico');
   if (selHist){ selHist.innerHTML = `<option value="">Todas as lojas</option>` + opts; }
@@ -412,8 +472,8 @@ function preencherSelectLojasDestino(selectId, excluirStoreId){
 
 document.getElementById('formAparelho').addEventListener('submit', async e=>{
   e.preventDefault();
-  if (!isMasterUser){ showToast('Apenas o login master pode cadastrar aparelhos.','error'); return; }
-  const lojaAlvo = valor('selectLojaCadastro');
+  if (!pode('cadastrar')){ showToast('Você não tem permissão para cadastrar aparelhos.','error'); return; }
+  const lojaAlvo = isMasterUser ? valor('selectLojaCadastro') : myStoreId;
   if (!lojaAlvo){ showToast('Selecione a loja de destino.','warning'); return; }
   const nome = valor('nome');
   if (!nome){ showToast('Informe o nome do aparelho.','warning'); return; }
@@ -465,7 +525,10 @@ function iniciarListenerAparelhos(){
   }
 
   // ---- Aba 2: aparelhos de todas as lojas ----
+  // Todas as lojas: master ou usuário com essa permissão.
   if (unsubDevicesTodas) unsubDevicesTodas();
+  unsubDevicesTodas = null;
+  if (!pode('verTodas')){ devicesCacheTodas = []; renderTabelaTodasLojas(); return; }
   unsubDevicesTodas = db.collection('devices')
     .onSnapshot(snap=>{
       devicesCacheTodas = [];
@@ -597,26 +660,22 @@ const renderTabelaTodasLojasDebounced = debounce(renderTabelaTodasLojas, 200);
 function abrirAcoesAparelho(deviceId, apenasConsulta){
   const d = buscarDevice(deviceId);
   if (!d) return;
-  const ehDonoOuMaster = isMasterUser || d.storeId === myStoreId;
-  const podeOperar = !apenasConsulta && ehDonoOuMaster;
-  const podeGerenciar = !apenasConsulta && isMasterUser;
+  const podeOperar = !apenasConsulta && (isMasterUser || d.storeId === myStoreId);
+  const pendente = d.status === 'transfer_pendente';
 
   document.getElementById('acoesDeviceInfo').textContent = `${d.nome||''} · IMEI ${d.imei||'—'}`;
 
   let botoes = '';
-  if (podeOperar){
-    if (d.status === 'transfer_pendente'){
-      botoes += `<button class="btn-ghost" onclick="cancelarTransferencia('${d.pendingTransferId}')"><i class="fa-solid fa-ban"></i> Cancelar transferência</button>`;
-    } else {
-      botoes += `<button class="btn-ghost" onclick="abrirVenda('${d.id}')"><i class="fa-solid fa-cart-shopping"></i> Vender</button>`;
-      botoes += `<button class="btn-ghost" onclick="abrirTransferencia('${d.id}')"><i class="fa-solid fa-truck-fast"></i> Transferir</button>`;
-    }
+  if (podeOperar && pendente && pode('transferir')){
+    botoes += `<button class="btn-ghost" onclick="cancelarTransferencia('${d.pendingTransferId}')"><i class="fa-solid fa-ban"></i> Cancelar transferência</button>`;
   }
-  if (podeGerenciar && d.status !== 'transfer_pendente'){
-    botoes += `<button class="btn-ghost" onclick="abrirEditar('${d.id}')"><i class="fa-solid fa-pen-to-square"></i> Editar</button>`;
+  if (podeOperar && !pendente){
+    if (pode('vender')) botoes += `<button class="btn-ghost" onclick="abrirVenda('${d.id}')"><i class="fa-solid fa-cart-shopping"></i> Vender</button>`;
+    if (pode('transferir')) botoes += `<button class="btn-ghost" onclick="abrirTransferencia('${d.id}')"><i class="fa-solid fa-truck-fast"></i> Transferir</button>`;
+    if (pode('editar')) botoes += `<button class="btn-ghost" onclick="abrirEditar('${d.id}')"><i class="fa-solid fa-pen-to-square"></i> Editar</button>`;
   }
   botoes += `<button class="btn-ghost" onclick="copiarInfoAparelho('${d.id}')"><i class="fa-solid fa-copy"></i> Copiar informações</button>`;
-  if (podeGerenciar && d.status !== 'transfer_pendente'){
+  if (podeOperar && !pendente && pode('excluir')){
     botoes += `<button class="btn-ghost" onclick="excluirAparelho('${d.id}')"><i class="fa-solid fa-trash"></i> Excluir</button>`;
   }
 
@@ -855,7 +914,7 @@ function renderTransferenciasRecebidas(){
           <strong>${escapeHtml(t.deviceSnapshot?.nome||'')}</strong> · IMEI ${escapeHtml(t.deviceSnapshot?.imei||'—')}<br/>
           <span class="texto-soft">De: ${escapeHtml(t.originStoreName)} · Vendedor: ${escapeHtml(t.vendedor)} · Entregador: ${escapeHtml(t.entregador)}</span>
         </div>
-        <div class="actions" style="margin:0;">
+        <div class="actions${pode('receber') ? '' : ' hidden'}" style="margin:0;">
           <button class="btn-primary btn-icon" onclick="abrirConfirmacaoRecebimento('${t.id}')" title="Confirmar recebimento (requer IMEI)"><i class="fa-solid fa-check"></i></button>
           <button class="btn-danger btn-icon" onclick="recusarTransferencia('${t.id}')" title="Recusar"><i class="fa-solid fa-xmark"></i></button>
         </div>
@@ -883,7 +942,7 @@ function renderTransferenciasEnviadas(){
    EDITAR / EXCLUIR
    ========================================================================= */
 function abrirEditar(deviceId){
-  if (!isMasterUser){ showToast('Apenas o login master pode editar aparelhos.','error'); return; }
+  if (!pode('editar')){ showToast('Você não tem permissão para editar aparelhos.','error'); return; }
   const d = buscarDevice(deviceId);
   if (!d) return;
   editarDeviceId = deviceId;
@@ -903,7 +962,7 @@ function abrirEditar(deviceId){
 }
 
 async function salvarEdicao(){
-  if (!isMasterUser){ showToast('Apenas o login master pode editar aparelhos.','error'); return; }
+  if (!pode('editar')){ showToast('Você não tem permissão para editar aparelhos.','error'); return; }
   const dados = {
     nome: valor('editarNome'), imei: valor('editarImei'),
     armazenamento: valorSelectOuManual('editarArmazenamento'), ram: valorSelectOuManual('editarRam'),
@@ -921,7 +980,7 @@ async function salvarEdicao(){
 }
 
 async function excluirAparelho(deviceId){
-  if (!isMasterUser){ showToast('Apenas o login master pode excluir aparelhos.','error'); return; }
+  if (!pode('excluir')){ showToast('Você não tem permissão para excluir aparelhos.','error'); return; }
   if (!confirm('Deseja excluir este aparelho da lista?')) return;
   const d = buscarDevice(deviceId);
   if (!d) return;
@@ -1028,6 +1087,26 @@ async function apagarHistoricoFiltrado(){
 /* =========================================================================
    ADMINISTRAÇÃO (MASTER)
    ========================================================================= */
+document.getElementById('formNovaLoja').addEventListener('submit', async e=>{
+  e.preventDefault();
+  if (!isMasterUser) return;
+  const campo = document.getElementById('novaLojaNome');
+  const nome = campo.value.trim();
+  if (!nome){ showToast('Informe o nome da loja.','warning'); return; }
+  if (Object.values(lojasMap).some(l=>(l.name||'').trim().toLowerCase()===nome.toLowerCase())){
+    showToast('Já existe uma loja com esse nome.','warning'); return;
+  }
+  const btn = e.target.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  try{
+    await db.collection('stores').add({ name: nome, ownerUid: currentUser.uid, active:true,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    campo.value = '';
+    showToast('Loja adicionada!','success');
+  }catch(err){ showToast('Erro ao adicionar loja: '+err.message,'error'); }
+  finally{ btn.disabled = false; }
+});
+
 function renderTabelaLojasAdmin(){
   const tbody = document.getElementById('corpoTabelaLojasAdmin');
   if (!tbody) return;
@@ -1070,46 +1149,78 @@ function renderTabelaUsuariosAdmin(){
   const tbody = document.getElementById('corpoTabelaUsuariosAdmin');
   if (!tbody) return;
   if (usuariosCache.length===0){ tbody.innerHTML = '<tr><td colspan="5" class="empty">Nenhum usuário.</td></tr>'; return; }
-  const lojasOpts = Object.values(lojasMap).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
   tbody.innerHTML = usuariosCache.map(u=>`
     <tr>
       <td>${escapeHtml(u.email)}</td>
-      <td>
-        <select onchange="mudarPapelUsuario('${u.id}', this.value)" style="width:auto;">
-          <option value="padrao" ${u.role==='padrao'?'selected':''}>Padrão</option>
-          <option value="master" ${u.role==='master'?'selected':''}>Master</option>
-        </select>
-      </td>
-      <td>
-        <select onchange="mudarLojaUsuario('${u.id}', this.value)" style="width:auto;">
-          <option value="">— Sem loja —</option>
-          ${lojasOpts.map(l=>`<option value="${l.id}" ${u.storeId===l.id?'selected':''}>${escapeHtml(l.name)}</option>`).join('')}
-        </select>
-      </td>
+      <td>${u.role==='master' ? '<span class="badge badge-purple">Master</span>' : '<span class="badge badge-info">Padrão</span>'}</td>
+      <td>${escapeHtml(lojasMap[u.storeId]?.name || '— Sem loja —')}</td>
       <td>${u.active!==false ? '<span class="badge badge-success">Ativo</span>' : '<span class="badge badge-muted">Desativado</span>'}</td>
       <td>
-        <button class="btn-ghost btn-icon" onclick="alternarAtivoUsuario('${u.id}')" title="Ativar/Desativar"><i class="fa-solid fa-power-off"></i></button>
-        <button class="btn-danger btn-icon" onclick="excluirPerfilUsuario('${u.id}')" title="Remover perfil"><i class="fa-solid fa-trash"></i></button>
+        <button class="btn-ghost btn-icon" onclick="abrirPermissoes('${u.id}')"><i class="fa-solid fa-user-gear"></i> Permissões</button>
+        ${u.id===currentUser.uid ? '' : `<button class="btn-danger btn-icon" onclick="excluirPerfilUsuario('${u.id}')" title="Remover perfil"><i class="fa-solid fa-trash"></i></button>`}
       </td>
     </tr>`).join('');
 }
 
-async function mudarPapelUsuario(uid, novoPapel){
-  try{ await db.collection('users').doc(uid).update({ role: novoPapel }); showToast('Papel atualizado.','success'); }
-  catch(err){ showToast('Erro: '+err.message,'error'); }
-}
-async function mudarLojaUsuario(uid, novaLojaId){
-  try{ await db.collection('users').doc(uid).update({ storeId: novaLojaId || null }); showToast('Loja do usuário atualizada.','success'); }
-  catch(err){ showToast('Erro: '+err.message,'error'); }
-}
-async function alternarAtivoUsuario(uid){
+let permissoesUid = null;
+function abrirPermissoes(uid){
   const u = usuariosCache.find(x=>x.id===uid);
-  if (!u) return;
-  try{ await db.collection('users').doc(uid).update({ active: !(u.active !== false) }); }
-  catch(err){ showToast('Erro: '+err.message,'error'); }
+  if (!isMasterUser || !u) return;
+  permissoesUid = uid;
+  const proprio = uid === currentUser.uid;
+  document.getElementById('permEmail').textContent = u.email;
+  const papel = document.getElementById('permPapel');
+  papel.value = u.role === 'master' ? 'master' : 'padrao';
+  const lojas = Object.values(lojasMap).sort((a,b)=>(a.name||'').localeCompare(b.name||''));
+  const loja = document.getElementById('permLoja');
+  loja.innerHTML = '<option value="">— Sem loja —</option>' + lojas.map(l=>`<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+  loja.value = lojasMap[u.storeId] ? u.storeId : '';
+  const ativo = document.getElementById('permAtivo');
+  ativo.checked = u.active !== false;
+  // O master não pode rebaixar nem desativar a própria conta (evita ficar sem acesso).
+  papel.disabled = ativo.disabled = proprio;
+  document.getElementById('permLista').innerHTML = PERMISSOES.map(p=>
+    `<label class="check-linha"><input type="checkbox" data-perm="${p.id}" data-valor="${valorPermissao(u,p.id)}" onchange="this.dataset.valor=this.checked" /> ${p.texto}</label>`).join('');
+  atualizarCaixasPermissao();
+  document.getElementById('modalPermissoes').classList.remove('hidden');
 }
+function atualizarCaixasPermissao(){
+  const master = valor('permPapel') === 'master';
+  document.querySelectorAll('#permLista input').forEach(cx=>{
+    cx.checked = master || cx.dataset.valor === 'true';
+    cx.disabled = master;
+  });
+  document.getElementById('permAviso').textContent = master
+    ? 'O usuário Master tem todas as permissões.'
+    : 'As ações valem apenas para a loja do usuário.';
+}
+function fecharPermissoes(){
+  document.getElementById('modalPermissoes').classList.add('hidden');
+  permissoesUid = null;
+}
+document.addEventListener('keydown', e=>{ if (e.key==='Escape') fecharPermissoes(); });
+
+document.getElementById('formPermissoes').addEventListener('submit', async e=>{
+  e.preventDefault();
+  if (!isMasterUser || !permissoesUid) return;
+  const dados = {
+    role: valor('permPapel'),
+    storeId: valor('permLoja') || null,
+    active: document.getElementById('permAtivo').checked
+  };
+  if (dados.role !== 'master'){
+    dados.permissoes = {};
+    document.querySelectorAll('#permLista input').forEach(cx=> dados.permissoes[cx.dataset.perm] = cx.checked);
+  }
+  try{
+    await db.collection('users').doc(permissoesUid).update(dados);
+    fecharPermissoes();
+    showToast('Permissões atualizadas.','success');
+  }catch(err){ showToast('Erro: '+err.message,'error'); }
+});
+
 async function excluirPerfilUsuario(uid){
-  if (!confirm('Remover o perfil deste usuário do sistema?\n\nATENÇÃO: a conta de login (Firebase Authentication) não é removida automaticamente — isso deve ser feito no Console do Firebase ou pelo próprio usuário. Esta ação apenas remove o acesso dele ao sistema.')) return;
+  if (!confirm('Remover o perfil deste usuário do sistema?\n\nATENÇÃO: a conta de login (Firebase Authentication) não é removida automaticamente — isso deve ser feito no Console do Firebase ou pelo próprio usuário. Se ele entrar de novo, o sistema pedirá a loja novamente. Para bloquear o acesso, use o botão Desativar.')) return;
   try{ await db.collection('users').doc(uid).delete(); showToast('Perfil removido.','info'); }
   catch(err){ showToast('Erro: '+err.message,'error'); }
 }

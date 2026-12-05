@@ -53,14 +53,16 @@
   </div>
 </div>
 
-<!-- ===================== MODAL SETUP DA LOJA (primeiro acesso) ===================== -->
+<!-- ===================== ESCOLHA DA LOJA (primeiro acesso) ===================== -->
 <div id="telaSetupLoja" class="modal-overlay hidden">
   <div class="modal-box">
-    <h2><i class="fa-solid fa-store"></i> Configurar sua loja</h2>
-    <p>Este é o seu primeiro acesso. Informe o nome da loja que você representa.</p>
+    <h2><i class="fa-solid fa-store"></i> De qual loja você é?</h2>
+    <p>Escolha com atenção: depois de confirmar, só o administrador pode trocar.</p>
     <form id="formSetupLoja" class="auth-form">
-      <div class="field"><label>Nome da loja <span class="req">*</span></label><input type="text" id="setupNomeLoja" required placeholder="Ex: Loja Centro" /></div>
-      <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> Concluir cadastro</button>
+      <div class="field"><label>Sua loja <span class="req">*</span></label><select id="setupLoja" required></select></div>
+      <p class="texto-soft hidden" id="setupSemLojas">Nenhuma loja disponível. Peça ao administrador para cadastrar.</p>
+      <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> Confirmar loja</button>
+      <button type="button" class="btn-ghost" style="justify-content:center;" onclick="sair()">Sair</button>
     </form>
   </div>
 </div>
@@ -89,7 +91,7 @@
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="lojaAtual" onclick="mostrarAba('lojaAtual')"><i class="fa-solid fa-store"></i> Loja Atual</button>
-      <button class="tab-btn" data-tab="todasLojas" onclick="mostrarAba('todasLojas')"><i class="fa-solid fa-warehouse"></i> Todos os Aparelhos</button>
+      <button class="tab-btn hidden" data-tab="todasLojas" onclick="mostrarAba('todasLojas')"><i class="fa-solid fa-warehouse"></i> Todos os Aparelhos</button>
       <button class="tab-btn" data-tab="transferencias" onclick="mostrarAba('transferencias')"><i class="fa-solid fa-truck-fast"></i> Transferências <span id="badgeTransfPend" class="badge badge-warning hidden" style="margin-left:4px;"></span></button>
       <button class="tab-btn" data-tab="historico" onclick="mostrarAba('historico')"><i class="fa-solid fa-clock-rotate-left"></i> Histórico</button>
       <button class="tab-btn hidden" data-master-only data-tab="admin" onclick="mostrarAba('admin')"><i class="fa-solid fa-user-shield"></i> Administração</button>
@@ -97,62 +99,9 @@
 
     <!-- ===== ABA 1: LOJA ATUAL ===== -->
     <div class="tab-content active" id="tab-lojaAtual">
-      <div class="card hidden" id="cardCadastroAparelho">
-        <h3 class="card-title"><i class="fa-solid fa-plus-circle"></i> Cadastrar novo aparelho</h3>
-        <div class="field hidden" id="wrapLojaCadastro" style="margin-bottom:16px;max-width:320px;">
-          <label>Loja de destino <span class="req">*</span></label>
-          <select id="selectLojaCadastro"></select>
-        </div>
-        <form id="formAparelho">
-          <div class="form-grid">
-            <div class="field"><label>Nome do aparelho <span class="req">*</span></label><input id="nome" type="text" placeholder="Ex: iPhone 13 128GB" required /></div>
-            <div class="field"><label>IMEI</label><input id="imei" type="text" placeholder="000000000000000" /></div>
-            <div class="field">
-              <label>Armazenamento</label>
-              <select id="armazenamentoSelect" onchange="toggleManual('armazenamento')">
-                <option value="">— Selecione —</option>
-                <option value="32 GB">32 GB</option><option value="64 GB">64 GB</option><option value="128 GB">128 GB</option>
-                <option value="256 GB">256 GB</option><option value="512 GB">512 GB</option><option value="1 TB">1 TB</option>
-                <option value="__manual__">Incluir manualmente…</option>
-              </select>
-              <input id="armazenamento" type="text" placeholder="Digite manualmente" style="display:none;margin-top:6px;" />
-            </div>
-            <div class="field">
-              <label>Memória RAM</label>
-              <select id="ramSelect" onchange="toggleManual('ram')">
-                <option value="">— Selecione —</option>
-                <option value="2 GB">2 GB</option><option value="3 GB">3 GB</option><option value="4 GB">4 GB</option>
-                <option value="6 GB">6 GB</option><option value="8 GB">8 GB</option><option value="12 GB">12 GB</option>
-                <option value="__manual__">Incluir manualmente…</option>
-              </select>
-              <input id="ram" type="text" placeholder="Digite manualmente" style="display:none;margin-top:6px;" />
-            </div>
-            <div class="field"><label>Possui NFC?</label><select id="nfc"><option value="">—</option><option value="Sim">Sim</option><option value="Não">Não</option></select></div>
-            <div class="field"><label>Garantia</label><select id="garantia"><option value="">— Selecione —</option><option value="3 meses">3 meses</option><option value="6 meses">6 meses</option><option value="1 ano">1 ano</option></select></div>
-            <div class="field">
-              <label>Categoria</label>
-              <select id="categoria">
-                <option value="NOVO">NOVO</option><option value="NOVO DE VITRINE">NOVO DE VITRINE</option>
-                <option value="SEMI-NOVO">SEMI-NOVO</option><option value="OUTLET">OUTLET</option>
-                <option value="LACRADO">LACRADO</option>
-                <option value="USO LOJA">USO LOJA</option><option value="RASTREIO">RASTREIO</option>
-              </select>
-            </div>
-            <div class="field"><label>Valor à vista</label><input id="avista" type="text" placeholder="R$" /></div>
-            <div class="field"><label>Valor em 5x</label><input id="cinco" type="text" placeholder="R$" /></div>
-            <div class="field"><label>Valor em 10x</label><input id="dez" type="text" placeholder="R$" /></div>
-            <div class="field"><label>Valor em 18x</label><input id="dezoito" type="text" placeholder="R$" /></div>
-            <div class="field full-row"><label>Observação</label><textarea id="observacao" placeholder="Detalhes adicionais..."></textarea></div>
-          </div>
-          <div class="actions">
-            <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> Cadastrar aparelho</button>
-            <button type="button" class="btn-ghost" onclick="fecharFormCadastro()"><i class="fa-solid fa-xmark"></i> Fechar</button>
-          </div>
-        </form>
-      </div>
       <div class="card">
         <div class="table-toolbar">
-          <button class="btn-accent hidden" data-master-only id="btnAbrirCadastro" onclick="toggleFormCadastro()"><i class="fa-solid fa-plus"></i> Cadastrar aparelho</button>
+          <button class="btn-accent hidden" id="btnAbrirCadastro" onclick="abrirFormCadastro()"><i class="fa-solid fa-plus"></i> Cadastrar aparelho</button>
           <div class="pill"><i class="fa-solid fa-store" style="color:var(--accent);"></i> <span id="nomeLojaAtualTabela">Minha loja</span></div>
           <button type="button" class="btn-ghost" id="btnCapturarTabela" onclick="capturarTabela()"><i class="fa-solid fa-camera"></i> Capturar tabela</button>
           <div class="search-box"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="buscaAparelho" placeholder="Buscar por nome, IMEI, observação..." oninput="renderTabelaLojaAtualDebounced()" /></div>
@@ -228,6 +177,10 @@
       <div class="admin-grid">
         <div class="card">
           <h3 class="card-title"><i class="fa-solid fa-store"></i> Lojas cadastradas</h3>
+          <form id="formNovaLoja" class="form-nova-loja">
+            <input type="text" id="novaLojaNome" required maxlength="60" placeholder="Nome da nova loja" aria-label="Nome da nova loja" />
+            <button type="submit" class="btn-accent"><i class="fa-solid fa-plus"></i> Adicionar loja</button>
+          </form>
           <div class="table-wrapper"><table>
             <thead><tr><th>Nome</th><th>Status</th><th style="width:170px;">Ações</th></tr></thead>
             <tbody id="corpoTabelaLojasAdmin"><tr><td colspan="3" class="empty">Nenhuma loja.</td></tr></tbody>
@@ -236,7 +189,7 @@
         <div class="card">
           <h3 class="card-title"><i class="fa-solid fa-users"></i> Usuários</h3>
           <div class="table-wrapper"><table>
-            <thead><tr><th>E-mail</th><th>Papel</th><th>Loja</th><th>Status</th><th style="width:80px;">Ações</th></tr></thead>
+            <thead><tr><th>E-mail</th><th>Papel</th><th>Loja vinculada</th><th>Status</th><th style="width:170px;">Ações</th></tr></thead>
             <tbody id="corpoTabelaUsuariosAdmin"><tr><td colspan="5" class="empty">Nenhum usuário.</td></tr></tbody>
           </table></div>
         </div>
@@ -363,6 +316,123 @@
       <button class="btn-primary" onclick="copiarMensagemBox()"><i class="fa-solid fa-copy"></i> Copiar mensagem</button>
       <button class="btn-ghost" onclick="fecharBoxCopiarMensagem()">Fechar</button>
     </div>
+  </div>
+</div>
+
+<!-- ===================== MODAL: CADASTRO DE APARELHO ===================== -->
+<div id="modalCadastro" class="modal-overlay hidden">
+  <div class="modal-box modal-cadastro" role="dialog" aria-modal="true" aria-labelledby="tituloCadastro">
+    <div class="modal-topo">
+      <div>
+        <h2 id="tituloCadastro"><i class="fa-solid fa-mobile-screen-button"></i> Cadastrar novo aparelho</h2>
+        <p>Campos marcados com * são obrigatórios.</p>
+      </div>
+      <button type="button" class="painel-close" onclick="fecharFormCadastro()" title="Fechar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="formAparelho">
+      <div class="modal-corpo">
+          <fieldset class="form-secao" id="wrapLojaCadastro">
+            <legend><i class="fa-solid fa-store"></i> Loja</legend>
+            <div class="field"><label>Loja de destino <span class="req">*</span></label><select id="selectLojaCadastro"></select></div>
+          </fieldset>
+          <fieldset class="form-secao">
+            <legend><i class="fa-solid fa-tag"></i> Identificação</legend>
+            <div class="form-grid grid-id">
+              <div class="field"><label>Nome do aparelho <span class="req">*</span></label><input id="nome" type="text" placeholder="Ex: iPhone 13 128GB" required /></div>
+              <div class="field"><label>IMEI</label><input id="imei" type="text" placeholder="000000000000000" /></div>
+              <div class="field">
+              <label>Categoria</label>
+              <select id="categoria">
+                <option value="NOVO">NOVO</option><option value="NOVO DE VITRINE">NOVO DE VITRINE</option>
+                <option value="SEMI-NOVO">SEMI-NOVO</option><option value="OUTLET">OUTLET</option>
+                <option value="LACRADO">LACRADO</option>
+                <option value="USO LOJA">USO LOJA</option><option value="RASTREIO">RASTREIO</option>
+              </select>
+            </div>
+            </div>
+          </fieldset>
+          <fieldset class="form-secao">
+            <legend><i class="fa-solid fa-microchip"></i> Especificações</legend>
+            <div class="form-grid ">
+              <div class="field">
+              <label>Armazenamento</label>
+              <select id="armazenamentoSelect" onchange="toggleManual('armazenamento')">
+                <option value="">— Selecione —</option>
+                <option value="32 GB">32 GB</option><option value="64 GB">64 GB</option><option value="128 GB">128 GB</option>
+                <option value="256 GB">256 GB</option><option value="512 GB">512 GB</option><option value="1 TB">1 TB</option>
+                <option value="__manual__">Incluir manualmente…</option>
+              </select>
+              <input id="armazenamento" type="text" placeholder="Digite manualmente" style="display:none;margin-top:6px;" />
+            </div>
+              <div class="field">
+              <label>Memória RAM</label>
+              <select id="ramSelect" onchange="toggleManual('ram')">
+                <option value="">— Selecione —</option>
+                <option value="2 GB">2 GB</option><option value="3 GB">3 GB</option><option value="4 GB">4 GB</option>
+                <option value="6 GB">6 GB</option><option value="8 GB">8 GB</option><option value="12 GB">12 GB</option>
+                <option value="__manual__">Incluir manualmente…</option>
+              </select>
+              <input id="ram" type="text" placeholder="Digite manualmente" style="display:none;margin-top:6px;" />
+            </div>
+              <div class="field"><label>Possui NFC?</label><select id="nfc"><option value="">—</option><option value="Sim">Sim</option><option value="Não">Não</option></select></div>
+              <div class="field"><label>Garantia</label><select id="garantia"><option value="">— Selecione —</option><option value="3 meses">3 meses</option><option value="6 meses">6 meses</option><option value="1 ano">1 ano</option></select></div>
+            </div>
+          </fieldset>
+          <fieldset class="form-secao">
+            <legend><i class="fa-solid fa-money-bill-wave"></i> Valores</legend>
+            <div class="form-grid ">
+              <div class="field"><label>Valor à vista</label><input id="avista" type="text" placeholder="R$" /></div>
+              <div class="field"><label>Valor em 5x</label><input id="cinco" type="text" placeholder="R$" /></div>
+              <div class="field"><label>Valor em 10x</label><input id="dez" type="text" placeholder="R$" /></div>
+              <div class="field"><label>Valor em 18x</label><input id="dezoito" type="text" placeholder="R$" /></div>
+            </div>
+          </fieldset>
+          <fieldset class="form-secao">
+            <legend><i class="fa-solid fa-note-sticky"></i> Observação</legend>
+            <div class="form-grid ">
+              <div class="field full-row"><label>Observação</label><textarea id="observacao" placeholder="Detalhes adicionais..."></textarea></div>
+            </div>
+          </fieldset>
+      </div>
+      <div class="modal-rodape">
+        <button type="button" class="btn-ghost" onclick="fecharFormCadastro()">Cancelar</button>
+        <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> Cadastrar aparelho</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== MODAL: PERMISSÕES DO USUÁRIO ===================== -->
+<div id="modalPermissoes" class="modal-overlay hidden">
+  <div class="modal-box modal-cadastro modal-permissoes" role="dialog" aria-modal="true" aria-labelledby="tituloPermissoes">
+    <div class="modal-topo">
+      <div>
+        <h2 id="tituloPermissoes"><i class="fa-solid fa-user-gear"></i> Editar permissões</h2>
+        <p id="permEmail"></p>
+      </div>
+      <button type="button" class="painel-close" onclick="fecharPermissoes()" title="Fechar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="formPermissoes">
+      <div class="modal-corpo">
+        <fieldset class="form-secao">
+          <legend><i class="fa-solid fa-id-card"></i> Cadastro</legend>
+          <div class="form-grid grid-perm">
+            <div class="field"><label>Papel</label><select id="permPapel" onchange="atualizarCaixasPermissao()"><option value="padrao">Padrão</option><option value="master">Master</option></select></div>
+            <div class="field"><label>Loja</label><select id="permLoja"></select></div>
+          </div>
+          <label class="check-linha"><input type="checkbox" id="permAtivo" /> Acesso ativo</label>
+        </fieldset>
+        <fieldset class="form-secao">
+          <legend><i class="fa-solid fa-key"></i> Permissões</legend>
+          <p class="texto-soft" id="permAviso"></p>
+          <div id="permLista"></div>
+        </fieldset>
+      </div>
+      <div class="modal-rodape">
+        <button type="button" class="btn-ghost" onclick="fecharPermissoes()">Cancelar</button>
+        <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> Salvar permissões</button>
+      </div>
+    </form>
   </div>
 </div>
 

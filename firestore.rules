@@ -3,75 +3,97 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function isSignedIn() { return request.auth != null; }
     function userData() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
-    function isMaster() { return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && userData().role == 'master'; }
-    function myStoreId() { return userData().storeId; }
+    function temPerfil() { return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function ativo() { return temPerfil() && userData().get('active', true) != false; }
+    function isMaster() { return ativo() && userData().role == 'master'; }
+    function myStoreId() { return userData().get('storeId', null); }
+    // Conta sem loja vinculada não opera aparelhos nem transferências.
+    function hasStore() { return ativo() && myStoreId() != null; }
+    // Permissão individual; "inicial" vale enquanto o master não alterar.
+    function pode(p, inicial) { return userData().get('permissoes', {}).get(p, inicial) == true; }
+    function minhaLoja(id) { return hasStore() && myStoreId() == id; }
+    function lojaValida(id) {
+      return id is string
+             && exists(/databases/$(database)/documents/stores/$(id))
+             && get(/databases/$(database)/documents/stores/$(id)).data.get('active', true) != false;
+    }
 
     match /users/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isMaster());
-      allow create: if isSignedIn() && request.auth.uid == uid && request.resource.data.role == 'padrao';
-      allow update: if isMaster() || (isSignedIn() && request.auth.uid == uid
-                    && request.resource.data.role == resource.data.role
-                    && (
-                      request.resource.data.storeId == resource.data.get('storeId', null)
-                      || (resource.data.get('storeId', null) == null
-                          && request.resource.data.storeId is string
-                          && request.resource.data.storeId.size() > 0)
-                    ));
+      // Primeiro acesso: perfil sempre Padrão, ativo e com uma loja existente.
+      allow create: if isSignedIn() && request.auth.uid == uid
+                    && request.resource.data.keys().hasOnly(['email','role','storeId','active','createdAt'])
+                    && request.resource.data.role == 'padrao'
+                    && request.resource.data.active == true
+                    && lojaValida(request.resource.data.get('storeId', null));
+      // O usuário só informa a loja se ainda não tiver uma. Depois, só o master altera.
+      allow update: if isMaster()
+                    || (isSignedIn() && request.auth.uid == uid
+                        && resource.data.get('storeId', null) == null
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['storeId'])
+                        && lojaValida(request.resource.data.storeId));
       allow delete: if isMaster();
     }
 
     match /stores/{storeId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isMaster()
-                    || (isSignedIn() && myStoreId() == storeId
-                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-                        && request.resource.data.name is string
-                        && request.resource.data.name.size() > 0);
+      allow create: if isMaster();
+      allow update: if isMaster();
       allow delete: if isMaster();
     }
 
     match /devices/{deviceId} {
-      allow read: if isSignedIn();
+      function mudouSo(campos) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(campos); }
+      function emAberto(s) { return s in ['disponivel','transfer_pendente']; }
 
-      // Somente o master cadastra aparelhos (no "estoque"/loja escolhida por ele).
-      allow create: if isMaster();
+      // Padrão vê só a própria loja, salvo se o master liberar todas.
+      allow read: if isMaster() || (hasStore() && (pode('verTodas', false) || resource.data.storeId == myStoreId()));
 
-      // Master: pode alterar qualquer campo (inclui editar dados e cadastro).
-      // Loja de origem (dona do aparelho): só pode mexer nos campos de
-      // status/transferência — vender, solicitar transferência, cancelar
-      // a própria solicitação. Não pode editar dados nem excluir.
-      // Loja de destino (transferência pendente para ela): só pode
-      // confirmar o recebimento, movendo o aparelho para a própria loja
-      // e limpando os campos de pendência.
+      allow create: if isMaster()
+                    || (minhaLoja(request.resource.data.storeId) && pode('cadastrar', false)
+                        && request.resource.data.status == 'disponivel');
+
       allow update: if isMaster()
-                    || (
-                      isSignedIn() && myStoreId() == resource.data.storeId
-                      && request.resource.data.diff(resource.data).affectedKeys()
-                           .hasOnly(['status','pendingDestStoreId','pendingTransferId','updatedAt'])
-                      && request.resource.data.storeId == resource.data.storeId
-                    )
-                    || (
-                      isSignedIn() && myStoreId() == resource.data.pendingDestStoreId
-                      && request.resource.data.diff(resource.data).affectedKeys()
-                           .hasOnly(['storeId','status','pendingDestStoreId','pendingTransferId','updatedAt'])
-                      && request.resource.data.storeId == myStoreId()
-                    );
+                    // Editar dados
+                    || (minhaLoja(resource.data.storeId) && pode('editar', false)
+                        && mudouSo(['nome','imei','armazenamento','ram','nfc','garantia','categoria',
+                                    'avista','cinco','dez','dezoito','observacao','updatedAt']))
+                    // Vender
+                    || (minhaLoja(resource.data.storeId) && pode('vender', true)
+                        && mudouSo(['status','updatedAt'])
+                        && resource.data.get('status', 'disponivel') == 'disponivel'
+                        && request.resource.data.status == 'vendido')
+                    // Solicitar ou cancelar transferência
+                    || (minhaLoja(resource.data.storeId) && pode('transferir', true)
+                        && mudouSo(['status','pendingDestStoreId','pendingTransferId','updatedAt'])
+                        && emAberto(resource.data.get('status', 'disponivel')) && emAberto(request.resource.data.status))
+                    // Loja de destino recebe
+                    || (minhaLoja(resource.data.get('pendingDestStoreId', null)) && pode('receber', true)
+                        && mudouSo(['storeId','status','pendingDestStoreId','pendingTransferId','updatedAt'])
+                        && request.resource.data.storeId == myStoreId()
+                        && request.resource.data.status == 'disponivel'
+                        && request.resource.data.pendingDestStoreId == null)
+                    // Loja de destino recusa: o aparelho continua na origem
+                    || (minhaLoja(resource.data.get('pendingDestStoreId', null)) && pode('receber', true)
+                        && mudouSo(['status','pendingDestStoreId','pendingTransferId','updatedAt'])
+                        && request.resource.data.status == 'disponivel'
+                        && request.resource.data.pendingDestStoreId == null);
 
-      // Somente o master exclui aparelhos.
-      allow delete: if isMaster();
+      allow delete: if isMaster() || (minhaLoja(resource.data.storeId) && pode('excluir', false));
     }
 
     match /transfers/{transferId} {
-      allow read: if isSignedIn() && (isMaster() || myStoreId() == resource.data.originStoreId || myStoreId() == resource.data.destStoreId);
-      allow create: if isSignedIn() && (isMaster() || request.resource.data.originStoreId == myStoreId());
-      allow update: if isMaster() || myStoreId() == resource.data.destStoreId || myStoreId() == resource.data.originStoreId;
+      allow read: if isMaster() || minhaLoja(resource.data.originStoreId) || minhaLoja(resource.data.destStoreId);
+      allow create: if isMaster() || (minhaLoja(request.resource.data.originStoreId) && pode('transferir', true));
+      allow update: if isMaster()
+                    || (minhaLoja(resource.data.originStoreId) && pode('transferir', true))
+                    || (minhaLoja(resource.data.destStoreId) && pode('receber', true));
       allow delete: if isMaster();
     }
 
     match /history/{historyId} {
-      allow read: if isSignedIn() && (isMaster() || myStoreId() in resource.data.visibleTo);
-      allow create: if isSignedIn();
+      allow read: if isMaster() || (hasStore() && pode('historico', true) && myStoreId() in resource.data.visibleTo);
+      allow create: if ativo() && request.resource.data.userUid == request.auth.uid;
       allow update: if false;
       allow delete: if isMaster();
     }

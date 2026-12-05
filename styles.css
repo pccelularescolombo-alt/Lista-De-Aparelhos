@@ -268,3 +268,8 @@ tbody tr:last-child td{border-bottom:none;}
 .check-linha{display:flex;align-items:center;gap:10px;padding:8px 0;font-size:13px;font-weight:600;cursor:pointer;}
 .check-linha input{width:16px;height:16px;flex:0 0 16px;accent-color:var(--primary);}
 #permAviso{margin:0 0 6px;}
+
+/* ===== FILTROS DE TRANSFERÊNCIA ===== */
+.filtros-transf{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;}
+.filtros-transf .field{min-width:200px;}
+.transf-recebido{font-size:12px;color:var(--success);}

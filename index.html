@@ -94,7 +94,7 @@
       <button class="tab-btn hidden" data-tab="todasLojas" onclick="mostrarAba('todasLojas')"><i class="fa-solid fa-warehouse"></i> Todos os Aparelhos</button>
       <button class="tab-btn" data-tab="transferencias" onclick="mostrarAba('transferencias')"><i class="fa-solid fa-truck-fast"></i> Transferências <span id="badgeTransfPend" class="badge badge-warning hidden" style="margin-left:4px;"></span></button>
       <button class="tab-btn" data-tab="historico" onclick="mostrarAba('historico')"><i class="fa-solid fa-clock-rotate-left"></i> Histórico</button>
-      <button class="tab-btn hidden" data-master-only data-tab="admin" onclick="mostrarAba('admin')"><i class="fa-solid fa-user-shield"></i> Administração</button>
+      <button class="tab-btn hidden" data-tab="admin" onclick="mostrarAba('admin')"><i class="fa-solid fa-user-shield"></i> Administração</button>
     </div>
 
     <!-- ===== ABA 1: LOJA ATUAL ===== -->
@@ -133,7 +133,17 @@
         <div id="listaTransferenciasRecebidas"><p class="texto-soft">Nenhuma transferência pendente.</p></div>
       </div>
       <div class="card">
-        <h3 class="card-title"><i class="fa-solid fa-paper-plane"></i> Transferências enviadas</h3>
+        <h3 class="card-title"><i class="fa-solid fa-paper-plane"></i> <span id="tituloTransferencias">Transferências enviadas</span></h3>
+        <div class="filtros-transf">
+          <div class="field hidden" id="wrapFiltroTransfLoja"><label>Lojas</label>
+            <select id="filtroTransfLoja" onchange="renderTransferenciasEnviadas()"><option value="atual">Loja atual</option><option value="todas">Todas as lojas</option></select>
+          </div>
+          <div class="field"><label>Situação</label>
+            <select id="filtroTransfStatus" onchange="renderTransferenciasEnviadas()">
+              <option value="">Todas</option><option value="pendente">Pendentes</option><option value="aprovada">Confirmadas</option><option value="recusada">Recusadas</option><option value="cancelada">Canceladas</option>
+            </select>
+          </div>
+        </div>
         <div id="listaTransferenciasEnviadas"><p class="texto-soft">Nenhuma transferência enviada.</p></div>
       </div>
     </div>
@@ -160,7 +170,7 @@
               <option value="Transferência cancelada">Transferência cancelada</option>
             </select>
           </div>
-          <div class="field hidden" data-master-only><label>Loja</label><select id="selectLojaHistorico"><option value="">Todas as lojas</option></select></div>
+          <div class="field hidden" id="wrapLojaHistorico"><label>Loja</label><select id="selectLojaHistorico"><option value="">Todas as lojas</option></select></div>
           <div class="field"><label>Buscar</label><input type="text" id="histBusca" placeholder="nome, imei..." /></div>
         </div>
         <div class="actions" style="margin-top:0;margin-bottom:14px;">
@@ -175,7 +185,7 @@
     <!-- ===== ABA ADMINISTRAÇÃO (MASTER) ===== -->
     <div class="tab-content" id="tab-admin">
       <div class="admin-grid">
-        <div class="card">
+        <div class="card hidden" data-master-only>
           <h3 class="card-title"><i class="fa-solid fa-store"></i> Lojas cadastradas</h3>
           <form id="formNovaLoja" class="form-nova-loja">
             <input type="text" id="novaLojaNome" required maxlength="60" placeholder="Nome da nova loja" aria-label="Nome da nova loja" />
@@ -288,6 +298,7 @@
     <div class="painel-header"><h2><i class="fa-solid fa-truck-ramp-box"></i> Confirmar recebimento</h2><button class="painel-close" onclick="fecharPainel()"><i class="fa-solid fa-xmark"></i></button></div>
     <p class="texto-soft" id="confirmRecebDeviceInfo" style="font-style:normal;color:var(--text-muted);"></p>
     <p class="texto-soft">Para confirmar o recebimento, digite o IMEI do aparelho que está sendo transferido. A transferência fica bloqueada até o IMEI ser confirmado corretamente.</p>
+    <div class="field"><label>Vendedor que está recebendo <span class="req">*</span></label><input id="confirmRecebVendedor" type="text" maxlength="80" placeholder="Nome de quem recebeu" /></div>
     <div class="field"><label>IMEI do aparelho <span class="req">*</span></label><input id="confirmRecebImei" type="text" placeholder="Digite o IMEI para confirmar" autocomplete="off" /></div>
     <div class="painel-actions">
       <button class="btn-primary" onclick="confirmarRecebimentoPorImei()"><i class="fa-solid fa-check"></i> Confirmar recebimento</button>

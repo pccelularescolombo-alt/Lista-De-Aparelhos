@@ -19,7 +19,8 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow read: if isSignedIn() && (request.auth.uid == uid || isMaster());
+      allow read: if isSignedIn() && (request.auth.uid == uid || isMaster()
+                                      || (ativo() && pode('gerenciar', false)));
       // Primeiro acesso: perfil sempre Padrão, ativo e com uma loja existente.
       allow create: if isSignedIn() && request.auth.uid == uid
                     && request.resource.data.keys().hasOnly(['email','role','storeId','active','createdAt'])
@@ -31,7 +32,14 @@ service cloud.firestore {
                     || (isSignedIn() && request.auth.uid == uid
                         && resource.data.get('storeId', null) == null
                         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['storeId'])
-                        && lojaValida(request.resource.data.storeId));
+                        && lojaValida(request.resource.data.storeId))
+                    // Quem tem "gerenciar" edita cadastros Padrão de outras pessoas,
+                    // sem mudar o papel nem repassar a própria permissão "gerenciar".
+                    || (ativo() && pode('gerenciar', false) && request.auth.uid != uid
+                        && resource.data.role == 'padrao'
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['storeId','active','permissoes'])
+                        && request.resource.data.get('permissoes', {}).get('gerenciar', false)
+                           == resource.data.get('permissoes', {}).get('gerenciar', false));
       allow delete: if isMaster();
     }
 
@@ -83,16 +91,34 @@ service cloud.firestore {
     }
 
     match /transfers/{transferId} {
-      allow read: if isMaster() || minhaLoja(resource.data.originStoreId) || minhaLoja(resource.data.destStoreId);
+      // Só responde transferência pendente, sem alterar os dados do envio.
+      function resposta() {
+        return resource.data.status == 'pendente'
+               && request.resource.data.diff(resource.data).affectedKeys()
+                    .hasOnly(['status','respondedAt','respondedByUid','recebidoPor','recebidoPorEmail']);
+      }
+
+      allow read: if isMaster() || (ativo() && pode('transfTodas', false))
+                  || minhaLoja(resource.data.originStoreId) || minhaLoja(resource.data.destStoreId);
       allow create: if isMaster() || (minhaLoja(request.resource.data.originStoreId) && pode('transferir', true));
       allow update: if isMaster()
-                    || (minhaLoja(resource.data.originStoreId) && pode('transferir', true))
-                    || (minhaLoja(resource.data.destStoreId) && pode('receber', true));
+                    // Origem cancela
+                    || (minhaLoja(resource.data.originStoreId) && pode('transferir', true) && resposta()
+                        && request.resource.data.status == 'cancelada')
+                    // Destino confirma (informando quem recebeu) ou recusa
+                    || (minhaLoja(resource.data.destStoreId) && pode('receber', true) && resposta()
+                        && request.resource.data.respondedByUid == request.auth.uid
+                        && (request.resource.data.status == 'recusada'
+                            || (request.resource.data.status == 'aprovada'
+                                && request.resource.data.recebidoPor is string
+                                && request.resource.data.recebidoPor.size() > 0
+                                && request.resource.data.recebidoPorEmail == request.auth.token.email)));
       allow delete: if isMaster();
     }
 
     match /history/{historyId} {
-      allow read: if isMaster() || (hasStore() && pode('historico', true) && myStoreId() in resource.data.visibleTo);
+      allow read: if isMaster() || (ativo() && pode('historicoTodas', false))
+                  || (hasStore() && pode('historico', true) && myStoreId() in resource.data.visibleTo);
       allow create: if ativo() && request.resource.data.userUid == request.auth.uid;
       allow update: if false;
       allow delete: if isMaster();

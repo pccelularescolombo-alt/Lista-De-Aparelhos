@@ -49,7 +49,10 @@ const PERMISSOES = [
   { id:'historico',  inicial:true,  texto:'Ver o histórico da loja' },
   { id:'cadastrar',  inicial:false, texto:'Cadastrar aparelhos' },
   { id:'editar',     inicial:false, texto:'Editar aparelhos' },
-  { id:'excluir',    inicial:false, texto:'Excluir aparelhos' }
+  { id:'excluir',    inicial:false, texto:'Excluir aparelhos' },
+  { id:'historicoTodas', inicial:false, texto:'Ver o histórico de todas as lojas' },
+  { id:'transfTodas',    inicial:false, texto:'Ver as transferências de todas as lojas (somente consulta)' },
+  { id:'gerenciar',      inicial:false, texto:'Editar as permissões de outros cadastros' }
 ];
 function valorPermissao(usuario, id){
   const salvo = usuario?.permissoes?.[id];
@@ -379,7 +382,16 @@ auth.onAuthStateChanged(async user=>{
     document.getElementById('btnEditarNomeLoja').classList.toggle('hidden', !isMasterUser || !myStoreId);
 
     document.querySelector('[data-tab="todasLojas"]').classList.toggle('hidden', !pode('verTodas'));
-    document.querySelector('[data-tab="historico"]').classList.toggle('hidden', !pode('historico'));
+    document.querySelector('[data-tab="historico"]').classList.toggle('hidden', !pode('historico') && !pode('historicoTodas'));
+    document.querySelector('[data-tab="admin"]').classList.toggle('hidden', !pode('gerenciar'));
+    document.getElementById('wrapLojaHistorico').classList.toggle('hidden', !pode('historicoTodas'));
+    document.getElementById('selectLojaHistorico').value = '';
+    document.getElementById('wrapFiltroTransfLoja').classList.toggle('hidden', !pode('transfTodas'));
+    document.getElementById('tituloTransferencias').textContent = pode('transfTodas') ? 'Transferências entre lojas' : 'Transferências enviadas';
+    const filtroLoja = document.getElementById('filtroTransfLoja');
+    filtroLoja.options[0].disabled = !myStoreId;
+    filtroLoja.value = myStoreId ? 'atual' : 'todas';
+    document.getElementById('filtroTransfStatus').value = '';
     document.getElementById('btnAbrirCadastro').classList.toggle('hidden', !pode('cadastrar'));
     historicoCache = [];
     document.getElementById('relatorioHistorico').className = 'relatorio-box empty-state';
@@ -429,7 +441,7 @@ function iniciarListeners(){
 
   iniciarListenerTransferencias();
 
-  if (isMasterUser){
+  if (pode('gerenciar')){
     unsubUsuarios = db.collection('users').onSnapshot(snap=>{
       usuariosCache = [];
       snap.forEach(doc=> usuariosCache.push({ id: doc.id, ...doc.data() }));
@@ -814,13 +826,16 @@ function abrirConfirmacaoRecebimento(transferId){
   document.getElementById('confirmRecebDeviceInfo').textContent = `${t.deviceSnapshot?.nome||''} · De: ${t.originStoreName||''}`;
   const campoImei = document.getElementById('confirmRecebImei');
   campoImei.value = '';
+  document.getElementById('confirmRecebVendedor').value = '';
   abrirPainel('boxConfirmarRecebimento');
-  setTimeout(()=>campoImei.focus(), 50);
+  setTimeout(()=>document.getElementById('confirmRecebVendedor').focus(), 50);
 }
 
 async function confirmarRecebimentoPorImei(){
   const transferId = transferenciaConfirmarId;
   if (!transferId) return;
+  const recebidoPor = valor('confirmRecebVendedor');
+  if (!recebidoPor){ showToast('Informe o nome do vendedor que está recebendo.','warning'); return; }
   const imeiDigitado = valor('confirmRecebImei');
   if (!imeiDigitado){ showToast('Digite o IMEI do aparelho para confirmar.','warning'); return; }
   try{
@@ -843,9 +858,9 @@ async function confirmarRecebimentoPorImei(){
       storeId: t.destStoreId, status:'disponivel', pendingDestStoreId:null, pendingTransferId:null,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    await tRef.update({ status:'aprovada', respondedAt: firebase.firestore.FieldValue.serverTimestamp(), respondedByUid: currentUser.uid });
+    await tRef.update({ status:'aprovada', respondedAt: firebase.firestore.FieldValue.serverTimestamp(), respondedByUid: currentUser.uid, recebidoPor, recebidoPorEmail: currentUser.email });
     const produtoStr = formatarProdutoDetalhe(t.deviceSnapshot||{});
-    const detalhe = `ADICIONADO:\nTRANSFERÊNCIA ${formatarDataHoraSP(new Date())}\nLOJA ATUAL: ${t.originStoreName||''}\nLOJA DESTINO: ${t.destStoreName||''}\nPRODUTO: ${produtoStr}\nIMEI: ${t.deviceSnapshot?.imei||'—'}\nVENDEDOR: ${t.vendedor||''}\nENTREGADOR: ${t.entregador||''}`;
+    const detalhe = `ADICIONADO:\nTRANSFERÊNCIA ${formatarDataHoraSP(new Date())}\nLOJA ATUAL: ${t.originStoreName||''}\nLOJA DESTINO: ${t.destStoreName||''}\nPRODUTO: ${produtoStr}\nIMEI: ${t.deviceSnapshot?.imei||'—'}\nVENDEDOR: ${t.vendedor||''}\nENTREGADOR: ${t.entregador||''}\nRECEBIDO POR: ${recebidoPor}`;
     await registrarHistorico([t.originStoreId, t.destStoreId], 'Transferência aprovada', t.deviceSnapshot, detalhe);
     transferenciaConfirmarId = null;
     fecharPainel();
@@ -884,8 +899,11 @@ function iniciarListenerTransferencias(){
     }, err=>showToast('Erro ao carregar transferências: '+err.message,'error'));
   }
 
-  const qEnviadas = isMasterUser
-    ? db.collection('transfers').orderBy('createdAt','desc').limit(100)
+  transferenciasRecebidas = []; transferenciasEnviadas = [];
+  renderTransferenciasRecebidas(); renderTransferenciasEnviadas();
+
+  const qEnviadas = pode('transfTodas')
+    ? db.collection('transfers').orderBy('createdAt','desc').limit(300)
     : (myStoreId ? db.collection('transfers').where('originStoreId','==', myStoreId).orderBy('createdAt','desc').limit(100) : null);
 
   if (qEnviadas){
@@ -924,18 +942,30 @@ function renderTransferenciasRecebidas(){
 
 function renderTransferenciasEnviadas(){
   const cont = document.getElementById('listaTransferenciasEnviadas');
-  if (transferenciasEnviadas.length===0){ cont.innerHTML = '<p class="texto-soft">Nenhuma transferência enviada.</p>'; return; }
-  const statusBadge = {pendente:'badge-warning',aprovada:'badge-success',recusada:'badge-muted',cancelada:'badge-muted'};
-  cont.innerHTML = transferenciasEnviadas.map(t=>`
+  const todas = pode('transfTodas');
+  const soAtual = todas && valor('filtroTransfLoja')==='atual';
+  const status = valor('filtroTransfStatus');
+  const lista = transferenciasEnviadas.filter(t=>
+    (!soAtual || t.originStoreId===myStoreId || t.destStoreId===myStoreId) && (!status || t.status===status));
+  if (lista.length===0){ cont.innerHTML = '<p class="texto-soft">Nenhuma transferência encontrada.</p>'; return; }
+  const situacao = {pendente:['badge-warning','Pendente'],aprovada:['badge-success','Confirmada'],recusada:['badge-muted','Recusada'],cancelada:['badge-muted','Cancelada']};
+  const data = ts => ts?.toDate ? formatarDataHoraSP(ts.toDate()) : '—';
+  cont.innerHTML = lista.map(t=>{
+    const [classe, rotulo] = situacao[t.status] || ['badge-muted', t.status];
+    const recebimento = t.status==='aprovada'
+      ? `<br/><span class="transf-recebido"><i class="fa-solid fa-user-check"></i> Recebido por: <strong>${escapeHtml(t.recebidoPor||'não informado')}</strong>${t.recebidoPorEmail ? ` (${escapeHtml(t.recebidoPorEmail)})` : ''} em ${data(t.respondedAt)}</span>`
+      : '';
+    return `
     <div class="card-leve">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
           <strong>${escapeHtml(t.deviceSnapshot?.nome||'')}</strong> · IMEI ${escapeHtml(t.deviceSnapshot?.imei||'—')}<br/>
-          <span class="texto-soft">${escapeHtml(t.originStoreName)} → ${escapeHtml(t.destStoreName)}</span>
+          <span class="texto-soft">${escapeHtml(t.originStoreName)} → ${escapeHtml(t.destStoreName)} · Enviado em ${data(t.createdAt)} · Vendedor: ${escapeHtml(t.vendedor||'—')} · Entregador: ${escapeHtml(t.entregador||'—')}</span>${recebimento}
         </div>
-        <span class="badge ${statusBadge[t.status]||'badge-muted'}">${escapeHtml(t.status)}</span>
+        <span class="badge ${classe}">${escapeHtml(rotulo)}</span>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 /* =========================================================================
@@ -1016,7 +1046,7 @@ function copiarInfoAparelho(deviceId){
 async function gerarHistorico(){
   try{
     let query;
-    if (isMasterUser){
+    if (pode('historicoTodas')){
       const lojaFiltro = valor('selectLojaHistorico');
       query = lojaFiltro
         ? db.collection('history').where('visibleTo','array-contains', lojaFiltro).orderBy('createdAt','desc').limit(500)
@@ -1156,16 +1186,20 @@ function renderTabelaUsuariosAdmin(){
       <td>${escapeHtml(lojasMap[u.storeId]?.name || '— Sem loja —')}</td>
       <td>${u.active!==false ? '<span class="badge badge-success">Ativo</span>' : '<span class="badge badge-muted">Desativado</span>'}</td>
       <td>
-        <button class="btn-ghost btn-icon" onclick="abrirPermissoes('${u.id}')"><i class="fa-solid fa-user-gear"></i> Permissões</button>
-        ${u.id===currentUser.uid ? '' : `<button class="btn-danger btn-icon" onclick="excluirPerfilUsuario('${u.id}')" title="Remover perfil"><i class="fa-solid fa-trash"></i></button>`}
+        ${podeEditarCadastro(u) ? `<button class="btn-ghost btn-icon" onclick="abrirPermissoes('${u.id}')"><i class="fa-solid fa-user-gear"></i> Permissões</button>` : '—'}
+        ${!isMasterUser || u.id===currentUser.uid ? '' : `<button class="btn-danger btn-icon" onclick="excluirPerfilUsuario('${u.id}')" title="Remover perfil"><i class="fa-solid fa-trash"></i></button>`}
       </td>
     </tr>`).join('');
 }
 
+// Quem recebeu a permissão "gerenciar" não altera o master nem a própria conta.
+function podeEditarCadastro(u){
+  return isMasterUser || (pode('gerenciar') && u.role!=='master' && u.id!==currentUser.uid);
+}
 let permissoesUid = null;
 function abrirPermissoes(uid){
   const u = usuariosCache.find(x=>x.id===uid);
-  if (!isMasterUser || !u) return;
+  if (!u || !podeEditarCadastro(u)) return;
   permissoesUid = uid;
   const proprio = uid === currentUser.uid;
   document.getElementById('permEmail').textContent = u.email;
@@ -1178,7 +1212,8 @@ function abrirPermissoes(uid){
   const ativo = document.getElementById('permAtivo');
   ativo.checked = u.active !== false;
   // O master não pode rebaixar nem desativar a própria conta (evita ficar sem acesso).
-  papel.disabled = ativo.disabled = proprio;
+  ativo.disabled = proprio;
+  papel.disabled = proprio || !isMasterUser;
   document.getElementById('permLista').innerHTML = PERMISSOES.map(p=>
     `<label class="check-linha"><input type="checkbox" data-perm="${p.id}" data-valor="${valorPermissao(u,p.id)}" onchange="this.dataset.valor=this.checked" /> ${p.texto}</label>`).join('');
   atualizarCaixasPermissao();
@@ -1188,11 +1223,11 @@ function atualizarCaixasPermissao(){
   const master = valor('permPapel') === 'master';
   document.querySelectorAll('#permLista input').forEach(cx=>{
     cx.checked = master || cx.dataset.valor === 'true';
-    cx.disabled = master;
+    cx.disabled = master || (!isMasterUser && cx.dataset.perm==='gerenciar');
   });
   document.getElementById('permAviso').textContent = master
     ? 'O usuário Master tem todas as permissões.'
-    : 'As ações valem apenas para a loja do usuário.';
+    : 'Vender, transferir, receber, cadastrar, editar e excluir valem apenas para a loja do usuário.';
 }
 function fecharPermissoes(){
   document.getElementById('modalPermissoes').classList.add('hidden');
@@ -1202,7 +1237,7 @@ document.addEventListener('keydown', e=>{ if (e.key==='Escape') fecharPermissoes
 
 document.getElementById('formPermissoes').addEventListener('submit', async e=>{
   e.preventDefault();
-  if (!isMasterUser || !permissoesUid) return;
+  if (!pode('gerenciar') || !permissoesUid) return;
   const dados = {
     role: valor('permPapel'),
     storeId: valor('permLoja') || null,
@@ -1212,6 +1247,7 @@ document.getElementById('formPermissoes').addEventListener('submit', async e=>{
     dados.permissoes = {};
     document.querySelectorAll('#permLista input').forEach(cx=> dados.permissoes[cx.dataset.perm] = cx.checked);
   }
+  if (!isMasterUser) delete dados.role; // só o master muda o papel
   try{
     await db.collection('users').doc(permissoesUid).update(dados);
     fecharPermissoes();

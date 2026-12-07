@@ -825,8 +825,13 @@ function abrirConfirmacaoRecebimento(transferId){
   transferenciaConfirmarId = transferId;
   document.getElementById('confirmRecebDeviceInfo').textContent = `${t.deviceSnapshot?.nome||''} · De: ${t.originStoreName||''}`;
   const campoImei = document.getElementById('confirmRecebImei');
-  campoImei.value = '';
   document.getElementById('confirmRecebVendedor').value = '';
+  // Master autoriza só conferindo os dados: o IMEI vem preenchido. Loja de destino digita o IMEI.
+  campoImei.value = isMasterUser ? (t.deviceSnapshot?.imei || '') : '';
+  campoImei.readOnly = isMasterUser;
+  document.getElementById('confirmRecebAviso').textContent = isMasterUser
+    ? 'Confira os dados do aparelho (IMEI preenchido automaticamente) e informe o nome de quem está confirmando o recebimento.'
+    : 'Para confirmar o recebimento, informe o seu nome e digite o IMEI do aparelho. A transferência fica bloqueada até o IMEI conferir.';
   abrirPainel('boxConfirmarRecebimento');
   setTimeout(()=>document.getElementById('confirmRecebVendedor').focus(), 50);
 }
@@ -837,7 +842,7 @@ async function confirmarRecebimentoPorImei(){
   const recebidoPor = valor('confirmRecebVendedor');
   if (!recebidoPor){ showToast('Informe o nome do vendedor que está recebendo.','warning'); return; }
   const imeiDigitado = valor('confirmRecebImei');
-  if (!imeiDigitado){ showToast('Digite o IMEI do aparelho para confirmar.','warning'); return; }
+  if (!imeiDigitado && !isMasterUser){ showToast('Digite o IMEI do aparelho para confirmar.','warning'); return; }
   try{
     const tRef = db.collection('transfers').doc(transferId);
     const tSnap = await tRef.get();
@@ -845,11 +850,11 @@ async function confirmarRecebimentoPorImei(){
     if (!t || t.status !== 'pendente'){ showToast('Esta transferência já foi respondida.','warning'); return; }
 
     const imeiEsperado = String(t.deviceSnapshot?.imei||'').trim();
-    if (!imeiEsperado){
-      showToast('Este aparelho não possui IMEI cadastrado. Não é possível confirmar por IMEI.','error');
+    if (!imeiEsperado && !isMasterUser){
+      showToast('Este aparelho não possui IMEI cadastrado. Peça ao administrador para autorizar.','error');
       return;
     }
-    if (imeiDigitado.trim() !== imeiEsperado){
+    if (!isMasterUser && imeiDigitado.trim() !== imeiEsperado){
       showToast('IMEI não confere. Verifique o código e tente novamente.','error');
       return;
     }
@@ -858,9 +863,10 @@ async function confirmarRecebimentoPorImei(){
       storeId: t.destStoreId, status:'disponivel', pendingDestStoreId:null, pendingTransferId:null,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    await tRef.update({ status:'aprovada', respondedAt: firebase.firestore.FieldValue.serverTimestamp(), respondedByUid: currentUser.uid, recebidoPor, recebidoPorEmail: currentUser.email });
+    await tRef.update({ status:'aprovada', respondedAt: firebase.firestore.FieldValue.serverTimestamp(), respondedByUid: currentUser.uid, recebidoPor, recebidoPorEmail: currentUser.email,
+      imeiConfirmado: isMasterUser ? imeiEsperado : imeiDigitado.trim(), confirmadoPorMaster: isMasterUser });
     const produtoStr = formatarProdutoDetalhe(t.deviceSnapshot||{});
-    const detalhe = `ADICIONADO:\nTRANSFERÊNCIA ${formatarDataHoraSP(new Date())}\nLOJA ATUAL: ${t.originStoreName||''}\nLOJA DESTINO: ${t.destStoreName||''}\nPRODUTO: ${produtoStr}\nIMEI: ${t.deviceSnapshot?.imei||'—'}\nVENDEDOR: ${t.vendedor||''}\nENTREGADOR: ${t.entregador||''}\nRECEBIDO POR: ${recebidoPor}`;
+    const detalhe = `ADICIONADO:\nTRANSFERÊNCIA ${formatarDataHoraSP(new Date())}\nLOJA ATUAL: ${t.originStoreName||''}\nLOJA DESTINO: ${t.destStoreName||''}\nPRODUTO: ${produtoStr}\nIMEI: ${t.deviceSnapshot?.imei||'—'}\nVENDEDOR: ${t.vendedor||''}\nENTREGADOR: ${t.entregador||''}\nRECEBIDO POR: ${recebidoPor}${isMasterUser ? ' (autorizado pelo administrador)' : ''}\nIMEI CONFIRMADO: ${imeiEsperado||'—'}`;
     await registrarHistorico([t.originStoreId, t.destStoreId], 'Transferência aprovada', t.deviceSnapshot, detalhe);
     transferenciaConfirmarId = null;
     fecharPainel();
@@ -953,7 +959,7 @@ function renderTransferenciasEnviadas(){
   cont.innerHTML = lista.map(t=>{
     const [classe, rotulo] = situacao[t.status] || ['badge-muted', t.status];
     const recebimento = t.status==='aprovada'
-      ? `<br/><span class="transf-recebido"><i class="fa-solid fa-user-check"></i> Recebido por: <strong>${escapeHtml(t.recebidoPor||'não informado')}</strong>${t.recebidoPorEmail ? ` (${escapeHtml(t.recebidoPorEmail)})` : ''} em ${data(t.respondedAt)}</span>`
+      ? `<br/><span class="transf-recebido"><i class="fa-solid fa-user-check"></i> Recebido por: <strong>${escapeHtml(t.recebidoPor||'não informado')}</strong>${t.confirmadoPorMaster ? ' · autorizado pelo administrador' : ''}${t.recebidoPorEmail ? ` (${escapeHtml(t.recebidoPorEmail)})` : ''} em ${data(t.respondedAt)}</span>`
       : '';
     return `
     <div class="card-leve">

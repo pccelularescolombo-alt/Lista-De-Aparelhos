@@ -95,7 +95,8 @@ service cloud.firestore {
       function resposta() {
         return resource.data.status == 'pendente'
                && request.resource.data.diff(resource.data).affectedKeys()
-                    .hasOnly(['status','respondedAt','respondedByUid','recebidoPor','recebidoPorEmail']);
+                    .hasOnly(['status','respondedAt','respondedByUid','recebidoPor','recebidoPorEmail',
+                                  'imeiConfirmado','confirmadoPorMaster']);
       }
 
       allow read: if isMaster() || (ativo() && pode('transfTodas', false))
@@ -112,6 +113,9 @@ service cloud.firestore {
                             || (request.resource.data.status == 'aprovada'
                                 && request.resource.data.recebidoPor is string
                                 && request.resource.data.recebidoPor.size() > 0
+                                // O IMEI digitado precisa ser o do aparelho enviado
+                                && request.resource.data.imeiConfirmado == resource.data.deviceSnapshot.get('imei', '')
+                                && resource.data.deviceSnapshot.get('imei', '') != ''
                                 && request.resource.data.recebidoPorEmail == request.auth.token.email)));
       allow delete: if isMaster();
     }

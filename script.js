@@ -121,7 +121,7 @@ function aplicarMascaraMoeda(el){
   el.setAttribute('inputmode','numeric');
 }
 function inicializarMascarasMoeda(){
-  ['avista','cinco','dez','dezoito','editarAvista','editarCinco','editarDez','editarDezoito']
+  ['avista','cinco','dez','dezoito','editarAvista','editarCinco','editarDez','editarDezoito','vendaValorEntrada','vendaValorParcela']
     .forEach(id=>aplicarMascaraMoeda(document.getElementById(id)));
 }
 document.addEventListener('DOMContentLoaded', inicializarMascarasMoeda);
@@ -717,41 +717,81 @@ async function registrarHistorico(visibleTo, tipo, deviceSnapshot, detalhe, extr
 /* =========================================================================
    VENDA
    ========================================================================= */
+const FORMAS_PAGAMENTO = [
+  { id:'avista', campo:'avista',  rotulo:'À vista' },
+  { id:'5x',     campo:'cinco',   rotulo:'5x' },
+  { id:'10x',    campo:'dez',     rotulo:'10x' },
+  { id:'18x',    campo:'dezoito', rotulo:'18x' }
+];
+function realParaNumero(txt){
+  const d = String(txt||'').replace(/\D/g,'');
+  return d ? parseInt(d,10)/100 : 0;
+}
+function numeroParaReal(n){ return formatarCentavosParaReal(String(Math.round(n*100))) || 'R$ 0,00'; }
+
 function abrirVenda(deviceId){
   vendaDeviceId = deviceId;
+  const d = buscarDevice(deviceId);
   ['vendaCliente','vendaCpfCnpj','vendaTelefone','vendaVendedor','vendaNumeroPedido','vendaNumeroCcb','vendaPlataforma','vendaValorEntrada','vendaQtdParcelas','vendaValorParcela'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('vendaTipo').value = 'loja';
+  document.getElementById('vendaForma').innerHTML = '<option value="">— Selecione —</option>' + FORMAS_PAGAMENTO.map(f=>
+    `<option value="${f.id}">${f.rotulo} — ${escapeHtml(d?.[f.campo] || 'sem valor cadastrado')}</option>`).join('');
   atualizarTipoVenda();
   abrirPainel('boxVenda');
 }
 function atualizarTipoVenda(){
-  const tipo = valor('vendaTipo');
-  const ehBoleto = tipo === 'boleto';
-  document.getElementById('wrapVendaPlataforma').classList.toggle('hidden', !ehBoleto);
-  document.getElementById('wrapVendaCcb').classList.toggle('hidden', !ehBoleto);
-  document.getElementById('wrapVendaEntrada').classList.toggle('hidden', !ehBoleto);
-  document.getElementById('wrapVendaQtdParcelas').classList.toggle('hidden', !ehBoleto);
-  document.getElementById('wrapVendaValorParcela').classList.toggle('hidden', !ehBoleto);
+  const ehBoleto = valor('vendaTipo') === 'boleto';
+  document.getElementById('wrapVendaForma').classList.toggle('hidden', ehBoleto);
+  ['wrapVendaPlataforma','wrapVendaCcb','wrapVendaEntrada','wrapVendaQtdParcelas','wrapVendaValorParcela']
+    .forEach(id=>document.getElementById(id).classList.toggle('hidden', !ehBoleto));
+  atualizarResumoVenda();
 }
+// Mostra o total do boleto (entrada + parcelas) para o vendedor conferir.
+function atualizarResumoVenda(){
+  const el = document.getElementById('vendaResumo');
+  const qtd = parseInt(valor('vendaQtdParcelas'),10) || 0;
+  const entrada = realParaNumero(valor('vendaValorEntrada'));
+  const parcela = realParaNumero(valor('vendaValorParcela'));
+  const ver = valor('vendaTipo')==='boleto' && qtd>0 && parcela>0;
+  el.classList.toggle('hidden', !ver);
+  if (ver) el.textContent = `Total: ${numeroParaReal(entrada + qtd*parcela)} (entrada ${numeroParaReal(entrada)} + ${qtd}x de ${numeroParaReal(parcela)})`;
+}
+
 async function confirmarVenda(){
   const d = buscarDevice(vendaDeviceId);
   if (!d) return;
-  const tipo = valor('vendaTipo');
-  const ehBoleto = tipo === 'boleto';
+  const ehBoleto = valor('vendaTipo') === 'boleto';
   const cliente=valor('vendaCliente'), cpf=valor('vendaCpfCnpj'), tel=valor('vendaTelefone'), vendedor=valor('vendaVendedor'),
         numeroPedido=valor('vendaNumeroPedido'), numeroCcb=valor('vendaNumeroCcb'), plataforma=valor('vendaPlataforma'),
         valorEntrada=valor('vendaValorEntrada'), qtdParcelas=valor('vendaQtdParcelas'), valorParcela=valor('vendaValorParcela');
   if (!cliente||!cpf||!tel||!vendedor||!numeroPedido){ showToast('Preencha todos os campos obrigatórios.','warning'); return; }
-  if (ehBoleto && (!plataforma||!numeroCcb||!valorEntrada||!qtdParcelas||!valorParcela)){ showToast('Preencha plataforma, CCB, valor de entrada, quantidade de parcelas e valor da parcela.','warning'); return; }
+
+  let forma = null;
+  if (ehBoleto){
+    if (!plataforma||!numeroCcb||!valorEntrada||!qtdParcelas||!valorParcela){ showToast('Preencha plataforma, CCB, valor de entrada, quantidade de parcelas e valor da parcela.','warning'); return; }
+    if (!/^\d+$/.test(qtdParcelas) || parseInt(qtdParcelas,10) < 1){ showToast('Informe a quantidade de parcelas com um número inteiro.','warning'); return; }
+  } else {
+    forma = FORMAS_PAGAMENTO.find(f=>f.id===valor('vendaForma'));
+    if (!forma){ showToast('Selecione a forma de pagamento.','warning'); return; }
+  }
+
+  const totalBoleto = ehBoleto ? numeroParaReal(realParaNumero(valorEntrada) + parseInt(qtdParcelas,10)*realParaNumero(valorParcela)) : '';
+  const valorForma = forma ? (d[forma.campo] || '—') : '';
   try{
     await db.collection('devices').doc(d.id).update({ status:'vendido', updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
     const nomeLoja = lojasMap[d.storeId]?.name || '';
     const produtoStr = formatarProdutoDetalhe(d);
     const dataCompra = formatarDataSomenteSP(new Date());
     const detalhe = ehBoleto
-      ? `PLATAFORMA: ${plataforma}\nCLIENTE: ${cliente}\nCPF/CNPJ: ${cpf}\nTELEFONE: ${tel}\nDATA DA COMPRA: ${dataCompra}\nLOJA: ${nomeLoja}\nPRODUTO: ${produtoStr}\nIMEI: ${d.imei||'—'}\nVENDEDOR: ${vendedor}\nN° PEDIDO BLING: ${numeroPedido}\nN° CCB: ${numeroCcb}\nVALOR DE ENTRADA: ${valorEntrada}\nPARCELAS: ${qtdParcelas}x de ${valorParcela}`
-      : `CLIENTE: ${cliente}\nCPF/CNPJ: ${cpf}\nTELEFONE: ${tel}\nDATA DA COMPRA: ${dataCompra}\nLOJA: ${nomeLoja}\nPRODUTO: ${produtoStr}\nIMEI: ${d.imei||'—'}\nVENDEDOR: ${vendedor}\nN° PEDIDO BLING: ${numeroPedido}`;
-    await registrarHistorico([d.storeId], 'Venda', d, detalhe, { tipoVenda: tipo, plataforma, cliente, cpf, telefone: tel, vendedor, numeroPedido, numeroCcb, valorEntrada, qtdParcelas, valorParcela });
+      ? `TIPO DE VENDA: BOLETO\nPLATAFORMA: ${plataforma}\nCLIENTE: ${cliente}\nCPF/CNPJ: ${cpf}\nTELEFONE: ${tel}\nDATA DA COMPRA: ${dataCompra}\nLOJA: ${nomeLoja}\nPRODUTO: ${produtoStr}\nIMEI: ${d.imei||'—'}\nVENDEDOR: ${vendedor}\nN° PEDIDO BLING: ${numeroPedido}\nN° CCB: ${numeroCcb}\nVALOR DE ENTRADA: ${valorEntrada}\nPARCELAS: ${qtdParcelas}x de ${valorParcela}\nVALOR TOTAL: ${totalBoleto}`
+      : `TIPO DE VENDA: PREÇO DE LOJA\nCLIENTE: ${cliente}\nCPF/CNPJ: ${cpf}\nTELEFONE: ${tel}\nDATA DA COMPRA: ${dataCompra}\nLOJA: ${nomeLoja}\nPRODUTO: ${produtoStr}\nIMEI: ${d.imei||'—'}\nVENDEDOR: ${vendedor}\nN° PEDIDO BLING: ${numeroPedido}\nFORMA DE PAGAMENTO: ${forma.rotulo}\nVALOR: ${valorForma}`;
+    await registrarHistorico([d.storeId], 'Venda', d, detalhe, {
+      tipoVenda: ehBoleto ? 'boleto' : 'loja',
+      formaPagamento: ehBoleto ? 'boleto' : forma.id,
+      valorFormaPagamento: valorForma,
+      plataforma, cliente, cpf, telefone: tel, vendedor, numeroPedido, numeroCcb,
+      valorEntrada, qtdParcelas, valorParcela, valorTotalBoleto: totalBoleto
+    });
     fecharPainel();
     showToast('Venda registrada!','success');
     abrirBoxCopiarMensagem('Venda registrada', detalhe);
